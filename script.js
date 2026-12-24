@@ -11818,7 +11818,7 @@ function stopSession(){
   S.captionsOn = false;
   try{ S.rec && (S.rec.onend=null, S.rec.stop()); }catch(e){}
   [S.camStream,S.micStream].forEach(s=>{ try{ s && s.getTracks().forEach(t=>t.stop()); }catch(e){} });
-  clearInterval(S.timer); clearInterval(S.presence); clearTimeout(S.noteTimer); clearTimeout(S.trTimer); clearTimeout(S.signalTimer);
+  clearInterval(S.timer); clearInterval(S.presence); clearInterval(S.readyTimer); clearTimeout(S.noteTimer); clearTimeout(S.trTimer); clearTimeout(S.signalTimer);
   if(S.peerConnection) S.peerConnection.close();
   const localVideo = $("v8LocalVideo"), remoteVideo = $("v8RemoteVideo");
   if(localVideo) localVideo.srcObject = null;
@@ -11993,11 +11993,18 @@ async function handleRtcSignal(S,message){
   const pc=S.peerConnection;
   if(message.type==="ready"){
     if(!S.isDoctor || pc.signalingState!=="stable") return;
-    const offer=await pc.createOffer();
-    await publishRtcDescription(S,"offer",offer);
-    rtcStatus(S,"Patient connected. Starting the video connection…","info");
+    if(S.offerInFlight) return;
+    S.offerInFlight=true;
+    try{
+      const offer=await pc.createOffer();
+      await publishRtcDescription(S,"offer",offer);
+      rtcStatus(S,"Patient connected. Starting the video connection…","info");
+    }finally{
+      S.offerInFlight=false;
+    }
   }else if(message.type==="offer"){
     if(S.isDoctor) throw new Error("Received an unexpected WebRTC offer from the patient.");
+    clearInterval(S.readyTimer);
     if(message.payload.sdp===S.lastRemoteOfferSdp) return;
     if(pc.signalingState!=="stable"){
       console.warn("Ignoring an overlapping WebRTC offer in state:",pc.signalingState);
@@ -12040,6 +12047,10 @@ async function pollRtcSignals(S){
     S.signalCursor=result.cursor;
     S.otherSeen=result.peerOnline?Date.now():0;
     updatePresence(S);
+    const placeholderMessage=$("v8RemotePlaceholder")?.querySelector(".small");
+    if(S.isDoctor && result.peerOnline && placeholderMessage && placeholderMessage.textContent.includes("Waiting for")){
+      placeholderMessage.textContent="Patient connected. Waiting for patient camera…";
+    }
     for(const message of result.messages) await handleRtcSignal(S,message);
     if(S.isDoctor && result.peerOnline && S.peerConnection){
       const hasRemoteVideo=Boolean(S.remoteStream?.getVideoTracks().some(track=>track.readyState==="live"));
@@ -12142,6 +12153,7 @@ async function startRtcConnection(S){
     }else{
       rtcStatus(S,"Waiting for the doctor to connect…");
       await sendRtcSignal(S,"ready",{});
+      S.readyTimer=setInterval(()=>sendRtcSignal(S,"ready",{}).catch(()=>{}),2000);
     }
   }catch(error){
     rtcStatus(S,`Unable to start WebRTC: ${error.message||"Please check your connection and retry."}`,"danger");
