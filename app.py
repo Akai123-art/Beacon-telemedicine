@@ -619,8 +619,6 @@ def post_rtc_signal(aid):
         return err("WebRTC signaling message is too large", 413)
     with _lock:
         room = rtc_messages(aid)
-        if signal_type == "offer":
-            room["messages"].clear()
         if len(room["messages"]) >= _rtc_signal_limit:
             return err("Signaling queue is full; leave and rejoin the consultation", 429)
         message = {"id": room["next_id"],

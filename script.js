@@ -12052,20 +12052,6 @@ async function pollRtcSignals(S){
       placeholderMessage.textContent="Patient connected. Waiting for patient camera…";
     }
     for(const message of result.messages) await handleRtcSignal(S,message);
-    if(S.isDoctor && result.peerOnline && S.peerConnection){
-      const hasRemoteVideo=Boolean(S.remoteStream?.getVideoTracks().some(track=>track.readyState==="live"));
-      const now=Date.now();
-      if(!hasRemoteVideo && S.peerConnection.signalingState==="stable" && now-(S.lastOfferRetry||0)>=4000){
-        S.lastOfferRetry=now;
-        try{
-          const offer=await S.peerConnection.createOffer();
-          await publishRtcDescription(S,"offer",offer);
-          rtcStatus(S,"Patient connected. Re-establishing the video connection…","info");
-        }catch(error){
-          console.warn("Unable to refresh the video offer:",error);
-        }
-      }
-    }
     if(result.ended&&!S.isDoctor&&!S.rtcEnded){
       S.rtcEnded=true;
       rtcStatus(S,"The doctor ended this consultation.","success");
@@ -12114,6 +12100,7 @@ async function startRtcConnection(S){
       video.srcObject=stream;
       video.play().catch(()=>rtcStatus(S,"Allow audio and video playback in your browser.","warning"));
       if(event.track.kind==="video"){
+        rtcStatus(S,"Patient camera connected. Showing remote video…","success");
         const showVideo=()=>{
           video.classList.remove("hidden");
           placeholder?.classList.add("hidden");
@@ -12133,7 +12120,9 @@ async function startRtcConnection(S){
       }
     };
     pc.onconnectionstatechange=()=>{
-      if(pc.connectionState==="connected") rtcStatus(S,"Live audio connection established. Camera is optional.","success");
+      if(pc.connectionState==="connected") rtcStatus(S,S.remoteStream?.getVideoTracks().length
+        ? "Live video and audio connection established."
+        : "Live audio connection established. Camera is optional.","success");
       else if(pc.connectionState==="connecting") rtcStatus(S,"Connecting audio…");
       else if(pc.connectionState==="disconnected") rtcStatus(S,"Connection interrupted. Trying to reconnect…","warning");
       else if(pc.connectionState==="failed") rtcStatus(S,S.turnAvailable
