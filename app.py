@@ -526,30 +526,32 @@ def rtc_config(aid):
     appointment, error = rtc_appointment(aid, g.user)
     if error: return error
     ice_servers = [{"urls": ["stun:stun.l.google.com:19302"]}]
+    turn_available = False
     twilio_sid = os.environ.get("BEACON_TWILIO_ACCOUNT_SID", "").strip()
     twilio_token = os.environ.get("BEACON_TWILIO_AUTH_TOKEN", "").strip()
     if twilio_sid or twilio_token:
         if not (twilio_sid and twilio_token):
-            return err("Twilio TURN requires both account SID and auth token", 503)
-        try:
-            ice_servers.extend(twilio_ice_servers(twilio_sid, twilio_token))
-        except HTTPError as error:
-            app.logger.error("Twilio ICE server request failed with HTTP %s", error.code)
-            return err("Unable to retrieve Twilio TURN credentials; check the Twilio account configuration", 502)
-        except (URLError, TimeoutError, ValueError, json.JSONDecodeError) as error:
-            app.logger.error("Unable to retrieve Twilio ICE servers: %s", error)
-            return err("Unable to retrieve Twilio TURN credentials; check the Twilio account configuration", 502)
+            app.logger.warning("Twilio TURN is configured without both account SID and auth token")
+        else:
+            try:
+                ice_servers.extend(twilio_ice_servers(twilio_sid, twilio_token))
+                turn_available = True
+            except HTTPError as error:
+                app.logger.error("Twilio ICE server request failed with HTTP %s", error.code)
+            except (URLError, TimeoutError, ValueError, json.JSONDecodeError) as error:
+                app.logger.error("Unable to retrieve Twilio ICE servers: %s", error)
     else:
         turn_urls = [url.strip() for url in os.environ.get("BEACON_TURN_URLS", "").split(",") if url.strip()]
         turn_username = os.environ.get("BEACON_TURN_USERNAME", "")
         turn_credential = os.environ.get("BEACON_TURN_CREDENTIAL", "")
         if turn_urls and not (turn_username and turn_credential):
-            return err("TURN is configured without both username and credential", 503)
-        if turn_username and turn_credential and not turn_urls:
-            return err("TURN credentials are configured without a TURN URL", 503)
-        if turn_urls:
+            app.logger.warning("TURN URLs are configured without both username and credential")
+        elif turn_username and turn_credential and not turn_urls:
+            app.logger.warning("TURN credentials are configured without a TURN URL")
+        elif turn_urls:
             ice_servers.append({"urls": turn_urls, "username": turn_username, "credential": turn_credential})
-    response = jsonify({"iceServers": ice_servers})
+            turn_available = True
+    response = jsonify({"iceServers": ice_servers, "turnAvailable": turn_available})
     response.headers["Cache-Control"] = "no-store"
     return response
 

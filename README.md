@@ -10,7 +10,12 @@ This repository includes a Render Blueprint in `render.yaml`.
 2. In Render, create a new **Blueprint** and select that repository.
 3. Set `BEACON_ADMIN_PASSWORD` when prompted. Use a unique password of at least
    eight characters; the initial administrator must change it after signing in.
-4. Apply the Blueprint. Render generates `BEACON_SECRET_KEY` and configures the
+4. For reliable calls on restrictive networks, set `BEACON_TWILIO_ACCOUNT_SID`
+   and `BEACON_TWILIO_AUTH_TOKEN` on the Render service using credentials from
+   Twilio Network Traversal Service. Keep the auth token secret. Without TURN
+   credentials, the app still attempts a direct connection, but some networks
+   will block it.
+5. Apply the Blueprint. Render generates `BEACON_SECRET_KEY` and configures the
    web service to use a persistent disk for the SQLite database.
 
 The Blueprint uses a Starter web service because SQLite requires persistent

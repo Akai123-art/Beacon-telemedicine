@@ -11935,8 +11935,8 @@ window.joinConsultation = async function(appointmentId, mediaMode="audio"){
   </div>`;
   V8.wideNext = true; openModal();
   if(!physical){
-    startRtcConnection(S);
-    activateCallMedia(S);
+    await activateCallMedia(S);
+    await startRtcConnection(S);
   }
   S.timerRemaining = 45*60;
 
@@ -12059,6 +12059,8 @@ async function startRtcConnection(S){
     rtcStatus(S,"Preparing the secure peer-to-peer connection…");
     const config=await apiRequest(`/appointments/${encodeURIComponent(S.apptId)}/rtc-config`);
     if(V8.session!==S||S.rtcStopped) return;
+    S.turnAvailable=Boolean(config.turnAvailable);
+    if(!S.turnAvailable) rtcStatus(S,"TURN relay is unavailable; trying a direct connection…","warning");
     const pc=S.peerConnection=new RTCPeerConnection({iceServers:config.iceServers,iceCandidatePoolSize:4});
     S.audioSender=pc.addTransceiver("audio",{direction:"sendrecv"}).sender;
     S.videoSender=pc.addTransceiver("video",{direction:"sendrecv"}).sender;
@@ -12083,6 +12085,7 @@ async function startRtcConnection(S){
           video.classList.remove("hidden");
           placeholder?.classList.add("hidden");
         };
+        showVideo();
         event.track.addEventListener("unmute",showVideo,{once:true});
         event.track.addEventListener("mute",()=>{
           video.classList.add("hidden");
@@ -12100,10 +12103,14 @@ async function startRtcConnection(S){
       if(pc.connectionState==="connected") rtcStatus(S,"Live audio connection established. Camera is optional.","success");
       else if(pc.connectionState==="connecting") rtcStatus(S,"Connecting audio…");
       else if(pc.connectionState==="disconnected") rtcStatus(S,"Connection interrupted. Trying to reconnect…","warning");
-      else if(pc.connectionState==="failed") rtcStatus(S,"Could not connect. A TURN relay may be required; configure BEACON_TURN_URLS, BEACON_TURN_USERNAME, and BEACON_TURN_CREDENTIAL on the server.","danger");
+      else if(pc.connectionState==="failed") rtcStatus(S,S.turnAvailable
+        ? "Could not connect. The TURN relay may have rejected its credentials or denied access; ask support to check the relay configuration."
+        : "Could not connect. This network may require a TURN relay; ask support to configure relay credentials on the server.","danger");
     };
     pc.oniceconnectionstatechange=()=>{
-      if(pc.iceConnectionState==="failed") rtcStatus(S,"Network connection failed. Check the TURN relay settings and retry the call.","danger");
+      if(pc.iceConnectionState==="failed") rtcStatus(S,S.turnAvailable
+        ? "Network connection failed. The TURN relay may have denied this connection; ask support to check its credentials and permissions."
+        : "Network connection failed. This network may require a TURN relay; ask support to configure one and retry.","danger");
     };
     pollRtcSignals(S);
     if(S.isDoctor){
@@ -12140,13 +12147,16 @@ window.v8ToggleCam = async function(){
     try{ if(S.videoSender) await S.videoSender.replaceTrack(null); }
     catch(error){ rtcStatus(S,`Unable to stop sending camera video: ${error.message}`,"danger"); return; }
     S.camStream.getTracks().forEach(t=>t.stop()); S.camStream = null;
-    vid.srcObject = null; vid.classList.add("hidden"); btn.textContent = "📹 Camera: off"; return;
+    vid.srcObject = null; vid.classList.add("hidden"); btn.textContent = "📹 Camera: off";
+    await renegotiateRtc(S);
+    return;
   }
   try{
     S.camStream = await navigator.mediaDevices.getUserMedia({video:true, audio:false});
     if(V8.session!==S){ S.camStream.getTracks().forEach(t=>t.stop()); return; }
     if(S.videoSender) await S.videoSender.replaceTrack(S.camStream.getVideoTracks()[0]);
     vid.srcObject = S.camStream; vid.classList.remove("hidden"); btn.textContent = "📹 Camera: on";
+    await renegotiateRtc(S);
   }catch(e){
     if(S.camStream){ S.camStream.getTracks().forEach(t=>t.stop()); S.camStream=null; }
     rtcStatus(S,`Camera could not be started: ${e.message||"permission was not granted."}`,"danger");
@@ -12177,6 +12187,21 @@ async function activateCallMedia(S){
   if(V8.session!==S) return;
   await window.v8ToggleMic();
   if(S.mediaMode==="video" && V8.session===S) await window.v8ToggleCam();
+}
+
+async function renegotiateRtc(S){
+  const pc=S.peerConnection;
+  if(!pc || pc.signalingState!=="stable" || !S.isDoctor || S.rtcStopped) return;
+  if(S.renegotiating) return;
+  S.renegotiating=true;
+  try{
+    const offer=await pc.createOffer();
+    await publishRtcDescription(S,"offer",offer);
+  }catch(error){
+    rtcStatus(S,`Unable to update the call media: ${error.message||"signaling failed."}`,"warning");
+  }finally{
+    S.renegotiating=false;
+  }
 }
 
 /* ---------- captions: speech → text ---------- */

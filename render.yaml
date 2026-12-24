@@ -17,3 +17,7 @@ services:
         sync: false
       - key: BEACON_SECRET_KEY
         generateValue: true
+      - key: BEACON_TWILIO_ACCOUNT_SID
+        sync: false
+      - key: BEACON_TWILIO_AUTH_TOKEN
+        sync: false
