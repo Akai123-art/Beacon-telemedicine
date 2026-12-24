@@ -587,8 +587,10 @@ def post_rtc_signal(aid):
     data = body()
     signal_type = data.get("type")
     payload = data.get("payload")
-    if signal_type not in ("offer", "answer", "candidate", "caption", "leave", "end") or not isinstance(payload, dict):
+    if signal_type not in ("ready", "offer", "answer", "candidate", "caption", "leave", "end") or not isinstance(payload, dict):
         return err("Invalid WebRTC signaling message")
+    if signal_type == "ready" and g.user["id"] != appointment["patientId"]:
+        return err("Only the patient can announce WebRTC readiness", 403)
     if signal_type == "offer" and g.user["id"] != appointment["doctorId"]:
         return err("Only the doctor can create the WebRTC offer", 403)
     if signal_type == "answer" and g.user["id"] != appointment["patientId"]:

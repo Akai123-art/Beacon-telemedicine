@@ -11991,7 +11991,12 @@ async function addRemoteRtcCandidate(S,candidate){
 
 async function handleRtcSignal(S,message){
   const pc=S.peerConnection;
-  if(message.type==="offer"){
+  if(message.type==="ready"){
+    if(!S.isDoctor || pc.signalingState!=="stable") return;
+    const offer=await pc.createOffer();
+    await publishRtcDescription(S,"offer",offer);
+    rtcStatus(S,"Patient connected. Starting the video connection…","info");
+  }else if(message.type==="offer"){
     if(S.isDoctor) throw new Error("Received an unexpected WebRTC offer from the patient.");
     if(message.payload.sdp===S.lastRemoteOfferSdp) return;
     if(pc.signalingState!=="stable"){
@@ -12039,7 +12044,7 @@ async function pollRtcSignals(S){
     if(S.isDoctor && result.peerOnline && S.peerConnection){
       const hasRemoteVideo=Boolean(S.remoteStream?.getVideoTracks().some(track=>track.readyState==="live"));
       const now=Date.now();
-      if(!hasRemoteVideo && S.peerConnection.signalingState==="stable" && now-(S.lastOfferRetry||0)>=7000){
+      if(!hasRemoteVideo && S.peerConnection.signalingState==="stable" && now-(S.lastOfferRetry||0)>=4000){
         S.lastOfferRetry=now;
         try{
           const offer=await S.peerConnection.createOffer();
@@ -12080,6 +12085,9 @@ async function startRtcConnection(S){
     S.videoSender=pc.addTransceiver("video",{direction:"sendrecv"}).sender;
     if(S.micStream?.getAudioTracks()[0]) await S.audioSender.replaceTrack(S.micStream.getAudioTracks()[0]);
     if(S.camStream?.getVideoTracks()[0]) await S.videoSender.replaceTrack(S.camStream.getVideoTracks()[0]);
+    pc.onnegotiationneeded=()=>{
+      renegotiateRtc(S).catch(error=>console.warn("Automatic negotiation failed:",error));
+    };
     pc.onicecandidate=event=>{
       if(!event.candidate) return;
       const candidate=event.candidate.toJSON();
@@ -12133,6 +12141,7 @@ async function startRtcConnection(S){
       rtcStatus(S,"Call invitation sent. Waiting for the patient to connect…");
     }else{
       rtcStatus(S,"Waiting for the doctor to connect…");
+      await sendRtcSignal(S,"ready",{});
     }
   }catch(error){
     rtcStatus(S,`Unable to start WebRTC: ${error.message||"Please check your connection and retry."}`,"danger");
