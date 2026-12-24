@@ -12036,6 +12036,20 @@ async function pollRtcSignals(S){
     S.otherSeen=result.peerOnline?Date.now():0;
     updatePresence(S);
     for(const message of result.messages) await handleRtcSignal(S,message);
+    if(S.isDoctor && result.peerOnline && S.peerConnection){
+      const hasRemoteVideo=Boolean(S.remoteStream?.getVideoTracks().some(track=>track.readyState==="live"));
+      const now=Date.now();
+      if(!hasRemoteVideo && S.peerConnection.signalingState==="stable" && now-(S.lastOfferRetry||0)>=7000){
+        S.lastOfferRetry=now;
+        try{
+          const offer=await S.peerConnection.createOffer();
+          await publishRtcDescription(S,"offer",offer);
+          rtcStatus(S,"Patient connected. Re-establishing the video connection…","info");
+        }catch(error){
+          console.warn("Unable to refresh the video offer:",error);
+        }
+      }
+    }
     if(result.ended&&!S.isDoctor&&!S.rtcEnded){
       S.rtcEnded=true;
       rtcStatus(S,"The doctor ended this consultation.","success");
@@ -12105,7 +12119,7 @@ async function startRtcConnection(S){
       else if(pc.connectionState==="disconnected") rtcStatus(S,"Connection interrupted. Trying to reconnect…","warning");
       else if(pc.connectionState==="failed") rtcStatus(S,S.turnAvailable
         ? "Could not connect. The TURN relay may have rejected its credentials or denied access; ask support to check the relay configuration."
-        : "Could not connect. This network may require a TURN relay; ask support to configure relay credentials on the server.","danger");
+        : "Could not connect. A TURN relay may be required; configure BEACON_TURN_URLS, BEACON_TURN_USERNAME, and BEACON_TURN_CREDENTIAL on the server.","danger");
     };
     pc.oniceconnectionstatechange=()=>{
       if(pc.iceConnectionState==="failed") rtcStatus(S,S.turnAvailable
